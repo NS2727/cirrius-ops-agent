@@ -247,6 +247,16 @@ Want me to adjust anything before generating the HTML page?
 
 Wait for user approval or edits. Incorporate any changes.
 
+### Step 4.5: Optional voice-edit (offer before HTML build)
+
+Before generating the HTML, offer [USER_NAME] a voice-edit pass on the prose fields (Purpose body, Decisions Needed narratives, Executive Attention items, Risks descriptions):
+
+> Run voice-edit on the synthesized content before generating the page? (humanize + proofread, audience tag: `CLIENT-DOC`)
+
+If yes, invoke the `voice-edit` skill with the prose content and `CLIENT-DOC` as the audience tag. Use the returned edited content for the build step.
+
+If no, proceed with the original content. **This step is offer-only — never run voice-edit automatically.**
+
 ### Step 5: Generate HTML
 
 Once the user approves the content:

@@ -146,6 +146,16 @@ Display the slide plan as a table. Include layout name, slide title/content prev
 - Add/remove slides → update plan
 - Change content → revise draft text
 
+### Phase 1.5: Optional voice-edit (offer before scaffold)
+
+Before scaffolding the deck, offer [USER_NAME] a voice-edit pass on the planned slide text (titles, bullets, body paragraphs, speaker notes):
+
+> Run voice-edit on the planned slide content before scaffolding the deck? (humanize + proofread, audience tag: `CLIENT-DOC`)
+
+If yes, invoke the `voice-edit` skill with the slide-text content and `CLIENT-DOC` as the audience tag. Use the returned edited content as the source for Phase 2 population.
+
+If no, proceed with the original content. **This step is offer-only — never run voice-edit automatically.**
+
 ---
 
 ## Phase 2: SCAFFOLD

@@ -189,6 +189,16 @@ Follow `references/content-mapping.md` exactly for all field specs. Key notes:
 
 Display the full content table to the user (slide-by-slide with content preview). **STOP and wait for confirmation before building.**
 
+#### Optional voice-edit (offer before build)
+
+Before building the HTML dashboard, offer [USER_NAME] a voice-edit pass on the prose fields (slide narratives, summaries, RAIDD descriptions, closing remarks):
+
+> Run voice-edit on the synthesized content before building the dashboard? (humanize + proofread, audience tag: `CLIENT-DOC`)
+
+If yes, invoke the `voice-edit` skill with the prose content and `CLIENT-DOC` as the audience tag. Use the returned edited content for Phase 3.
+
+If no, proceed with the original content. **This step is offer-only — never run voice-edit automatically.**
+
 ---
 
 ### Phase 3: BUILD

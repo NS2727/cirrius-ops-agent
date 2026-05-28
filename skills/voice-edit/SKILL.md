@@ -1,136 +1,209 @@
 ---
 name: voice-edit
-description: |
-  Humanize and proofread any prose to Cirrius voice. Strips AI writing tells, enforces brand-term consistency, fixes typos and punctuation, and tunes tone for the target audience (client-facing vs internal). Works on inline text, `.docx`, `.pptx`, Google Docs/Slides, and Gmail drafts. Pairs with `cirrius-doc-generator`, `gslides-generator`, `pre-read`, `weekly-status-report`, and `meeting-insights` as a pre-delivery pass.
+description: >
+  Rewrite prose to match [USER_NAME]'s Cirrius voice and scrub AI-writing tells, then
+  catch typos, brand-term inconsistencies, punctuation, and capitalization drift. Works
+  on inline prose, .docx, .pptx, Google Docs, Google Slides, and Gmail drafts. Default
+  behavior: run both passes (humanize → proofread). Run only one when the user says
+  "just humanize" or "just proofread."
+
   Use when: (1) [USER_NAME] says "humanize this", "make this sound like me", "voice edit",
+  "scrub this", "clean this up before delivery",
   (2) [USER_NAME] says "proofread this", "check this for typos", "fix punctuation",
-  (3) [USER_NAME] says "scrub this before I send", "clean this up before delivery", "polish this", "tighten this",
-  (4) Another Cirrius skill offers an optional final-pass step before a deliverable leaves the agent (cirrius-doc-generator, gslides-generator, pre-read, weekly-status-report, meeting-insights).
-triggers: ["humanize this", "make this sound like me", "voice edit", "proofread this", "check this for typos", "fix punctuation", "scrub this before I send", "clean this up before delivery", "polish this", "tighten this", "cirrius voice", "cirrius tone"]
+  "fix brand caps",
+  (3) [USER_NAME] pastes prose or points at a doc/slides/draft and asks for a voice or
+  copy-edit pass before sending,
+  (4) Invoked as an optional final step from another skill (cirrius-doc-generator,
+  gslides-generator, pre-read, weekly-status-report, meeting-insights).
+
+  Triggers: "humanize this", "make this sound like me", "voice edit", "scrub this",
+  "clean this up before delivery", "proofread this", "check this for typos",
+  "fix punctuation", "fix brand caps", "edit this before I send"
 ---
 
 # Voice Edit
 
-One skill, two modes:
+Two-pass copy editor: **humanize** rewrites prose to [USER_NAME]'s Cirrius voice and strips AI-writing tells; **proofread** catches typos, brand-term drift, punctuation, and capitalization issues.
 
-- **humanize** — strip AI writing tells and rewrite to Cirrius voice
-- **proofread** — typos, brand-term consistency, punctuation, capitalization
+The authoritative voice spec lives at `references/voice-rules.md`. Read it before every run.
 
-Default is both passes. If [USER_NAME] says "just humanize" or "just proofread", run that mode only.
+---
 
-## Voice Rules Sidecar
+## Modes
 
-The authoritative voice spec lives at [references/voice-rules.md](references/voice-rules.md). Read it before every run — it defines banned words, sentence-structure conventions, punctuation rules, brand-term capitalization, and tone-by-audience.
+| Mode | What it does | Triggered by |
+|------|--------------|--------------|
+| `humanize` | Voice rewrite + AI-tell scrub. Aggressive. Changes wording. | "humanize", "make this sound like me", "voice edit", "scrub this" |
+| `proofread` | Typo + brand-caps + punctuation + smart-quote pass. Conservative. Preserves wording. | "proofread", "typos", "fix punctuation", "brand caps" |
+| `both` (default) | humanize, then proofread on the humanized output | Any phrasing that doesn't specify a single mode |
 
-If `voice-rules.md` is missing or stale (no updates in 90+ days), prompt [USER_NAME] to refresh it before running. See the "Voice Rules Refresh" section below.
+If [USER_NAME] says "just proofread" or "just humanize," run only that mode. Otherwise run both.
 
-## Mode: Humanize
+---
 
-Run the AI-tell checklist over the input. Rewrite passages that match any of these:
+## Workflow
 
-- **Em-dash overuse** — max 1 per paragraph. Convert extras to commas, semicolons, or new sentences.
-- **"It's not X, it's Y" constructions** — overused dialectical phrasing. Rewrite as direct claim.
-- **Tricolon padding** — "clear, concise, and actionable" → pick the one that's true.
-- **Hedge words** — `leverage`, `delve`, `navigate`, `landscape`, `ecosystem` (unless literal), `robust`, `seamless`, `significantly`, `substantially`, `comprehensive`. Replace or delete.
-- **Empty openers** — "In today's fast-paced...", "It's important to note that...", "When it comes to..." → delete and start with the actual point.
-- **Uniform sentence length** — enforce variance. If three consecutive sentences are within 5 words of each other, break one up or merge two.
-- **Generic abstractions** — "the engagement deliverable" → "the GDI BVA". Specific over generic.
+### Step 0: Read the rules
 
-See [references/ai-tells.md](references/ai-tells.md) for the full checklist with before/after examples.
+Read `references/voice-rules.md` before any edit. The rules file is the source of truth — do not work from memory.
 
-## Mode: Proofread
+### Step 1: Identify the input
 
-Run the brand-and-mechanics checklist:
+Ask or detect:
 
-- **Brand-term consistency** — pull canonical capitalizations from `voice-rules.md`. Common ones: `Cirrius` (never `cirrius` or `CIRRIUS`), `Salesforce`, `ClickUp`, `COP`, `RAIDD`, `BVA`, `SOW`, `Lightning Experience`, `Apex`, `Flow`, `SOQL`, `SOSL`.
-- **Typos and homophones** — `their/there/they're`, `its/it's`, `affect/effect`, `then/than`.
-- **Punctuation** — Oxford comma per Cirrius style, smart quotes (`""` not `""`), single space after periods.
-- **Capitalization parity** — headings, bullet points, numbered list items. If item 1 starts with a verb in imperative, items 2-N do too.
-- **Numbers and units** — consistent ("23%" not "23 percent" mid-document; `$1.2M` vs `$1,200,000` — pick one).
+1. **Surface type** — inline prose, `.docx`, `.pptx`, Google Doc, Google Slides, Gmail draft
+2. **Audience context** — `CLIENT-DOC`, `CLIENT-EMAIL`, or `INTERNAL` (per voice-rules §1). If unclear, ask once. If [USER_NAME] declines to specify, default to `INTERNAL`.
+3. **Mode** — `humanize`, `proofread`, or `both` (default)
 
-## File Handling
+For Google Docs/Slides, accept a URL or document ID. For Gmail drafts, accept a draft ID, subject, or thread reference.
 
-| Input | Read with | Edit with | Save to |
-|-------|-----------|-----------|---------|
-| Inline prose | (already in context) | inline edits | reply with edited text + diff |
-| `.docx` | `docx` skill | `docx` skill (in-place) | save to same path or `-edited.docx` |
-| `.pptx` | `pptx` skill | `pptx` skill (in-place) | save to same path or `-edited.pptx` |
-| Google Doc URL | `google-workspace` | `cirrius-doc-generator` patterns | comment-then-rewrite via Docs API |
-| Google Slides URL | `google-workspace` | `gslides-generator` patterns | edit slide text in place |
-| Gmail draft | `google-workspace` (list_drafts) | update draft body | save back as draft (never send) |
+### Step 2: Load the content
 
-For Google Docs and Slides, **always preserve formatting** (bold/italic/links/lists). Only the text content changes — never restructure the document.
+| Surface | How to load |
+|---------|-------------|
+| Inline | Use the text [USER_NAME] pasted directly |
+| `.docx` | Invoke `anthropic-skills:docx` skill to read, extract text + structure |
+| `.pptx` | Invoke `anthropic-skills:pptx` skill to read each slide's text |
+| Google Doc | `get_doc_as_markdown` via `cirrius:google-workspace` (with `user_google_email = [CIRRIUS_EMAIL]`) |
+| Google Slides | Read slides via `cirrius:google-workspace` patterns; extract speaker notes and slide body text |
+| Gmail draft (existing) | Search `mcp__03352854-97e1-45e7-8252-eec246883b7c__search_threads` for the subject/thread; extract the draft body via `get_thread` |
+| Gmail (inline + new draft) | [USER_NAME] pastes the body inline; we create a new draft after editing |
 
-## Output Format
+### Step 3: Humanize pass (if mode includes `humanize`)
 
-After each run, report:
+Run these checks, in order, on the loaded text:
+
+1. **Banned-word sweep** — Find every match from voice-rules §2. Replace per the rule column. If no clean replacement exists, restructure the sentence.
+2. **Em-dash audit** (context-aware per voice-rules §4) —
+   - `CLIENT-DOC`: replace all em-dashes with single hyphen or restructure
+   - `INTERNAL` / `CLIENT-EMAIL`: count em-dashes per paragraph; reduce to max 1 per paragraph
+3. **"It's not X, it's Y"** — Allow at most one occurrence per document. Rewrite extras.
+4. **Tricolon audit** — Find adjective stacks of 3+. If the items aren't load-bearing facts, collapse to the most precise one.
+5. **Hedge stack scan** — Find clusters of hedge words ("might potentially", "could possibly", "significantly substantially"). Pick one hedge or commit.
+6. **Empty-intensifier scan** — Strip "truly", "really", "very" unless they change meaning.
+7. **Opener / closer check** —
+   - `CLIENT-EMAIL`: strip "I hope this finds you well", "Just wanted to circle back", "Looking forward to hearing from you", "Don't hesitate to reach out"
+   - `INTERNAL`: strip "This document provides an overview of...", "In today's fast-paced..."
+   - All contexts: lead with the answer
+8. **Sentence-length variance** — If three consecutive sentences are within ±3 words of each other, break or combine to vary cadence.
+9. **Specificity check** — Flag sentences that work at any client (no names, numbers, or dates). Note them in the Changes section but only rewrite if the source has the specific data available.
+10. **Emphasis pass** (`INTERNAL` only) — If the prose has a load-bearing finding per paragraph and no emphasis, add `**bold**` on the key noun phrase. Max one per paragraph.
+
+### Step 4: Proofread pass (if mode includes `proofread`)
+
+Run these checks on the (humanized or original) text:
+
+1. **Brand caps sweep** — Walk voice-rules §3. Find every variant and fix. Track count for the Changes report.
+2. **Typo + homophone check** — Run a careful read for: their/there/they're, its/it's, your/you're, affect/effect, complement/compliment, principle/principal, lead/led, then/than. Spell-check standard typos.
+3. **Oxford comma** — In every list of 3+, ensure the comma before the final "and"/"or".
+4. **Smart quotes** (`CLIENT-DOC` and `CLIENT-EMAIL`) — Convert straight quotes to curly (`"` → `"` `"`, `'` → `'` `'`).
+5. **En-dash for ranges** — `$15K-$50K` → `$15K–$50K`, `2026.05.27-2026.06.03` → `2026.05.27–2026.06.03`.
+6. **Hyphenation consistency** — Per voice-rules §4: off-boarding, on-boarding, pre-read, post-meeting, client-facing.
+7. **Heading + list cap parity** — Across the doc, headings and bullet starts use the same case pattern (sentence case unless the file is already title case).
+8. **Numbered list / heading numbering** — Sequential, no gaps, no duplicates.
+
+### Step 5: Write the edits back
+
+| Surface | How to write back |
+|---------|-------------------|
+| Inline | Return the edited text in the response (no file write) |
+| `.docx` | Use `anthropic-skills:docx` to apply edits in place. Save to the same path unless [USER_NAME] specifies otherwise. |
+| `.pptx` | Use `anthropic-skills:pptx` to update slide text in place. |
+| Google Doc | Use `cirrius:google-workspace` patterns (`find_and_replace_doc` for small edits; `modify_doc_text` for paragraph-level rewrites). |
+| Google Slides | Use `cirrius:google-workspace` slide-update patterns. |
+| Gmail (existing draft) | Read original via `get_thread`. Create a **new** draft with the edited body via `mcp__03352854-97e1-45e7-8252-eec246883b7c__create_draft`. Leave the original untouched. Report both draft IDs. |
+| Gmail (inline → new draft) | Create a new draft via `create_draft` with the edited body. |
+
+**Never overwrite the source for Gmail drafts.** Always create a new draft alongside.
+
+### Step 6: Report changes
+
+Present a brief **Changes** section after the edited content. Categorize by edit type. Use counts, not exhaustive diffs.
+
+**Format:**
 
 ```
-Voice Edit — <humanize | proofread | both> pass complete
+## Changes
 
-Changes
-- Removed 4 instances of "leverage" (replaced with "use", "rely on", "build on", deleted)
+**Humanize:**
+- Removed 4 instances of "leverage" (replaced with "use")
+- Cut 2 empty openers ("I hope this finds you well", "Just wanted to circle back")
+- Reduced em-dash count from 7 to 3 across 5 paragraphs
+- Broke up 3 run-on sentences (avg length down from 31 to 18 words)
+- Flagged 1 sentence with no specifics: "We saw improvements across several areas." (paragraph 4)
+
+**Proofread:**
 - Fixed Cirrius capitalization in 7 places
-- Broke up 3 run-on sentences over 35 words
-- Standardized em-dash spacing (4 corrections)
-- Added Oxford comma in 2 places
-
-Sample edits (3 shown):
-  Before: "We leverage a robust ecosystem to seamlessly deliver value."
-  After:  "We use Salesforce to ship working features."
-
-  [Before/After 2]
-  [Before/After 3]
-
-Edited file: <path or "inline above">
+- Fixed Salesforce capitalization in 3 places
+- Added Oxford comma in 4 lists
+- Converted 12 straight quotes to smart quotes
+- Fixed 2 typos: "thier" → "their", "intergration" → "integration"
+- Converted 2 hyphens to en-dashes in money ranges
 ```
 
-Keep the report scannable. Don't dump every change — surface volume by category and 3 illustrative diffs.
+Keep the report scannable. No bullet for "made no changes in category X" — only report what actually changed.
 
-## Wire-In With Other Cirrius Skills
+---
 
-When a caller skill finishes generating a deliverable, the caller should offer an optional voice-edit pass. This is a non-automatic prompt:
+## Mode invocation examples
 
-> Output ready. Want me to run voice-edit (humanize + proofread) before delivery? [Y/n]
+| [USER_NAME] says | Mode |
+|------------------|------|
+| "humanize this" | `humanize` only |
+| "voice edit this" | `humanize` only |
+| "make this sound like me" | `humanize` only |
+| "scrub this before I send" | `both` |
+| "clean this up" | `both` |
+| "proofread this" | `proofread` only |
+| "check this for typos" | `proofread` only |
+| "fix brand caps and punctuation" | `proofread` only |
+| "edit this before I send" | `both` |
 
-Skills that should wire this in:
+---
 
-- `cirrius-doc-generator` — before the Google Doc URL is shared
-- `gslides-generator` — before the deck URL is shared
-- `pre-read` — before the HTML page is published
-- `weekly-status-report` — before the client email draft is created
-- `meeting-insights` — before the DOCX and HTML are published
+## Wire-in (invoked by other skills)
 
-The caller decides when to invoke; this skill never runs automatically without [USER_NAME] approval.
+This skill can be invoked as an optional final step by other Cirrius skills. The invoking skill should:
 
-## Voice Rules Refresh
+1. Complete its own synthesis / approval gate
+2. Ask [USER_NAME]: "Run voice-edit before publishing?" — offer-only, never automatic
+3. If yes, pass the draft text (or doc/slide reference) to this skill with mode = `both` and an explicit audience tag
+4. Receive edited content + Changes report
+5. Proceed with its own publish step using the edited content
 
-When `voice-rules.md` is stale or missing, refresh it by:
+The skills wired in today: `cirrius-doc-generator`, `gslides-generator`, `pre-read`, `weekly-status-report`, `meeting-insights`.
 
-1. Find 5-10 recent best-in-class Cirrius prose samples — pre-reads, weekly status reports, client emails — via `google-workspace` (search Drive, last 90 days, in active engagement Artifacts folders).
-2. Read any vault-level voice/brand guidance (`Areas/Cirrius`, `Resources/Brand`) via `obsidian-read-vault`.
-3. Extract concrete, testable rules. Banned-word list, sentence-structure patterns, punctuation conventions, brand-term casing, tone shifts (internal vs client-facing).
-4. Show the draft `voice-rules.md` to [USER_NAME], get edits, then write the final file to `references/voice-rules.md`.
+---
 
-Rules must be specific. **Bad:** "Be conversational." **Good:** "Replace 'leverage' with 'use'. Delete 'navigate the landscape' entirely."
+## Hard constraints
 
-## Tone-by-Audience
+- **Never change meaning.** Voice-edit is a rewrite, not an argument edit. If a fact is wrong, flag it — don't fix it.
+- **Never strip** citations, links, file paths, ticket IDs (ECHO-XXXX), numeric values, dates, or owner names.
+- **Never alter** code blocks, JSON, YAML, SOQL, Apex, Flow XML, or anything fenced as code.
+- **Never auto-send** an email or auto-publish a doc. Always leave the final delivery to [USER_NAME].
+- **Never overwrite a Gmail draft.** Always create a new draft alongside.
+- **Read voice-rules.md every run.** Do not work from memory.
+- **Show the Changes report.** [USER_NAME] needs to see what moved.
 
-Default tone is **client-facing** unless the source signals otherwise:
+---
 
-- **Client-facing** — second person ("you" / "your team"), active voice, plain numbers over hedges, no internal jargon (no `RAIDD`, no `COP`, no `ECHO-XXXX` ticket IDs unless they're already in the source for the client).
-- **Internal** — slightly more direct, internal jargon and ticket IDs fine, can reference engagement codenames.
+## References
 
-Detect audience from the source: if the file path contains `Artifacts/` of a client engagement folder, it's client-facing. If it's a Cirrius-internal note (vault `00 INBOX/`, `Areas/Cirrius/`, weekly self-review), it's internal.
+| File | When to read | Purpose |
+|------|--------------|---------|
+| `references/voice-rules.md` | Every run, Step 0 | Authoritative voice spec — banned words, brand caps, punctuation, audience matrix |
 
-## Safety Rules
+---
 
-1. **Never restructure the document.** Voice-edit changes wording and mechanics only — not headings, not section order, not slide layouts.
-2. **Never change quoted material.** If a paragraph is in quotes or marked as a quote/excerpt, leave it untouched.
-3. **Never change numbers, dates, names, or proper nouns** without flagging the change in the report.
-4. **Save edits to a new file by default** when working on `.docx`/`.pptx`. Append `-edited` to the filename unless [USER_NAME] explicitly says "edit in place".
-5. **Gmail drafts: never send.** Only update the draft body — sending stays with [USER_NAME].
+## Error handling
 
-## Setup
-
-No external dependencies. `voice-rules.md` is created on first run via the refresh workflow above. Pair with `cirrius-doc-generator` and `gslides-generator` for the end-to-end deliverable pipeline.
+| Error | Action |
+|-------|--------|
+| `.docx` skill not available | Fall back to inline text return; ask [USER_NAME] to paste the body |
+| `.pptx` skill not available | Same as above |
+| Google Doc URL invalid / no access | Ask [USER_NAME] to share the doc with `[CIRRIUS_EMAIL]` |
+| Gmail draft not found | Ask [USER_NAME] to paste the draft body inline; we'll create a fresh draft |
+| Mode ambiguous | Default to `both` and note it in the response |
+| Audience ambiguous | Ask once. If declined, default to `INTERNAL` and note it in the response |
+| Source contains code blocks | Skip them; never edit fenced code |
+| voice-rules.md missing | Stop and report. Do not proceed with cached rules. |

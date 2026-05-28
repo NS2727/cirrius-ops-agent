@@ -83,6 +83,16 @@ Extraction rules:
 
 Write content to `/tmp/meeting_insights_content.json`. Read `references/content-schema.md` for the full schema before building the JSON.
 
+**3.5. Optional voice-edit (offer before build)**
+
+Before running the build script, offer [USER_NAME] a voice-edit pass on the prose fields (summary, decision narratives, risk descriptions, key takeaways):
+
+> Run voice-edit on the meeting insights content before building the DOCX? (humanize + proofread, audience tag: `CLIENT-DOC` for external meetings / `INTERNAL` for internal)
+
+Resolve the audience tag using the same internal/external routing as Step 5b (ClickUp tag → fallback keyword check on the meeting title). If yes, invoke the `voice-edit` skill with the prose content and the resolved audience tag. Update `/tmp/meeting_insights_content.json` with the edited prose before Step 4.
+
+If no, proceed with the original content. **This step is offer-only — never run voice-edit automatically.**
+
 **4. Run the build script**
 
 ```bash

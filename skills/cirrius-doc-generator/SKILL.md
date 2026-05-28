@@ -83,6 +83,16 @@ Include: document title, target audience, estimated length, section-by-section p
 
 **STOP HERE.** Wait for approval before proceeding.
 
+### Step 5: Optional voice-edit (offer before HTML authoring)
+
+Before authoring the HTML body in Phase 2, offer [USER_NAME] a voice-edit pass on the planned prose (section narratives, body paragraphs):
+
+> Run voice-edit on the planned content before generating the doc? (humanize + proofread, audience tag: `CLIENT-DOC`)
+
+If yes, invoke the `voice-edit` skill with the prose content and `CLIENT-DOC` as the audience tag. Use the returned edited content as the source for the Phase 2 HTML.
+
+If no, proceed with the original content. **This step is offer-only — never run voice-edit automatically.**
+
 ---
 
 ## Phase 2: BUILD
