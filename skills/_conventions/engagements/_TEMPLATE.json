@@ -1,0 +1,38 @@
+{
+  "slug": "example-engagement",
+  "client_name": "Example Client",
+  "project_name": "Example Project",
+  "primary_color": "#1a365d",
+  "secondary_color": "#e2a612",
+  "logo_path": "assets/logos/example-client-logo.png",
+  "clickup": {
+    "list_id": "",
+    "folder_id": "",
+    "space_id": "",
+    "custom_fields": {},
+    "account_option_index": null,
+    "meetings_list_id": "",
+    "pm_list_id": "",
+    "raidd_list_id": "",
+    "project_plan_list_id": "",
+    "raidd_custom_fields": {}
+  },
+  "drive": {
+    "folder_id": "",
+    "meet_recordings_folder": "",
+    "transcripts_folder_id": "",
+    "artifacts_folder_id": ""
+  },
+  "slack": {
+    "channel_id": "",
+    "channel_name": ""
+  },
+  "harvest": {
+    "project_id": ""
+  },
+  "salesforce": {
+    "account_id": "",
+    "primary_opportunity_id": ""
+  },
+  "cop_name": "COP - Example Engagement"
+}

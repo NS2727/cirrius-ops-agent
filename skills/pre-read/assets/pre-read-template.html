@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{PAGE_TITLE}}</title>
+<style>
+  :root {
+    --primary: {{PRIMARY_COLOR}};
+    --primary-light: {{PRIMARY_LIGHT_COLOR}};
+    --accent: {{ACCENT_COLOR}};
+    --bg: #f7f8fa;
+    --card-bg: #ffffff;
+    --text: #1a202c;
+    --text-muted: #718096;
+    --border: #e2e8f0;
+    --green: #38a169;
+    --yellow: #d69e2e;
+    --red: #e53e3e;
+    --blue: #3182ce;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, var(--primary), var(--primary-light));
+    color: white;
+    padding: 24px 40px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+  .header .subtitle { opacity: 0.85; font-size: 0.9rem; margin-top: 4px; }
+  .header .meta { text-align: right; font-size: 0.85rem; opacity: 0.9; }
+  .header .meta div { margin-bottom: 2px; }
+
+  /* Tabs */
+  .tab-bar {
+    background: white;
+    border-bottom: 2px solid var(--border);
+    display: flex;
+    padding: 0 40px;
+    gap: 0;
+    overflow-x: auto;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .tab {
+    padding: 14px 24px;
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    border-bottom: 3px solid transparent;
+    transition: all 0.2s;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .tab:hover { color: var(--primary); background: #f0f4ff; }
+  .tab.active {
+    color: var(--primary);
+    border-bottom-color: var(--accent);
+  }
+
+  /* Content */
+  .content { padding: 32px 40px; max-width: 1100px; margin: 0 auto; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Cards */
+  .card {
+    background: var(--card-bg);
+    border-radius: 10px;
+    padding: 28px;
+    margin-bottom: 20px;
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  .card h2 {
+    font-size: 1.15rem;
+    color: var(--primary);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .card h3 {
+    font-size: 0.95rem;
+    color: var(--primary-light);
+    margin: 18px 0 8px 0;
+  }
+  .card p, .card li {
+    font-size: 0.9rem;
+    color: #4a5568;
+    margin-bottom: 8px;
+  }
+  .card ul { padding-left: 20px; }
+
+  /* Status badges */
+  .badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .badge-green { background: #c6f6d5; color: #22543d; }
+  .badge-yellow { background: #fefcbf; color: #744210; }
+  .badge-red { background: #fed7d7; color: #822727; }
+  .badge-blue { background: #bee3f8; color: #2a4365; }
+  /* RAIDD status badges */
+  .badge-captured  { background: #e2e8f0; color: #4a5568; }
+  .badge-analyzing { background: #bee3f8; color: #2a4365; }
+  .badge-monitoring { background: #fefcbf; color: #744210; }
+  .badge-mitigating { background: #feebc8; color: #7b341e; }
+  .badge-escalating { background: #fed7d7; color: #822727; }
+  .badge-resolved  { background: #c6f6d5; color: #22543d; }
+  .badge-dismissed { background: #e2e8f0; color: #4a5568; }
+  .badge-closed    { background: #c6f6d5; color: #22543d; }
+
+  /* Owner tag */
+  .owner {
+    display: inline-block;
+    margin-top: 8px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .owner::before { content: "Owner: "; font-weight: 400; }
+
+  /* Notes areas */
+  .notes-area {
+    margin-top: 16px;
+    position: relative;
+  }
+  .notes-area label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    display: block;
+    margin-bottom: 6px;
+  }
+  .notes-area textarea {
+    width: 100%;
+    min-height: 70px;
+    padding: 12px;
+    border: 1px dashed #cbd5e0;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.875rem;
+    resize: vertical;
+    background: #fafbfc;
+    color: var(--text);
+    transition: border-color 0.2s;
+  }
+  .notes-area textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: white;
+  }
+
+  /* Readiness table */
+  .readiness-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 0.875rem;
+    table-layout: fixed;
+  }
+  .readiness-table th:nth-child(1) { width: 40%; }
+  .readiness-table th:nth-child(2) { width: 18%; }
+  .readiness-table th:nth-child(3) { width: 27%; }
+  .readiness-table th:nth-child(4) { width: 15%; }
+  .readiness-table td:nth-child(2) { white-space: nowrap; }
+  /* Risk Register overrides (5-column table) */
+  .risk-register-table th:nth-child(1) { width: 28%; }
+  .risk-register-table th:nth-child(2) { width: 15%; }
+  .risk-register-table th:nth-child(3) { width: 27%; }
+  .risk-register-table th:nth-child(4) { width: 17%; }
+  .risk-register-table th:nth-child(5) { width: 13%; white-space: nowrap; }
+  .readiness-table th {
+    text-align: left;
+    padding: 10px 14px;
+    background: var(--primary);
+    color: white;
+    font-weight: 600;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .readiness-table td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+  .readiness-table tr:hover { background: #f7fafc; }
+
+  /* Action items */
+  #action-items-panel { margin-top: 0; }
+  .action-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .action-item:last-child { border-bottom: none; }
+  .action-item input[type="checkbox"] {
+    margin-top: 4px;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--primary);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .action-item .ai-text {
+    flex: 1;
+    font-size: 0.875rem;
+  }
+  .action-item .ai-text.done {
+    text-decoration: line-through;
+    color: var(--text-muted);
+  }
+  .action-item .ai-owner {
+    font-size: 0.78rem;
+    color: var(--blue);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .action-item .ai-due {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .add-action-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .add-action-row input, .add-action-row select {
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: inherit;
+  }
+  .add-action-row input[name="action-text"] { flex: 1; }
+  .add-action-row input[name="action-owner"] { width: 160px; }
+  .add-action-row input[name="action-due"] { width: 140px; }
+  .add-action-row button {
+    padding: 8px 18px;
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 0.85rem;
+    transition: background 0.2s;
+  }
+  .add-action-row button:hover { background: var(--primary-light); }
+
+  /* Export button */
+  .export-bar {
+    padding: 12px 40px;
+    background: white;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    position: sticky;
+    bottom: 0;
+  }
+  .export-bar button {
+    padding: 8px 20px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: white;
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--primary);
+    transition: all 0.2s;
+  }
+  .export-bar button:hover { background: var(--primary); color: white; }
+
+  /* Keyboard hint */
+  .kb-hint {
+    text-align: center;
+    padding: 8px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    background: #edf2f7;
+  }
+
+  @media print {
+    .tab-bar, .export-bar, .kb-hint, .add-action-row { display: none; }
+    .tab-panel { display: block !important; page-break-inside: avoid; }
+    .header { background: var(--primary) !important; -webkit-print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>{{PROJECT_TITLE}}</h1>
+    <div class="subtitle">{{SUBTITLE}}</div>
+  </div>
+  <div class="meta">
+    <div><strong>{{DATE_DISPLAY}}</strong> &middot; {{TIME_DISPLAY}}</div>
+    <div>{{PLATFORM}}</div>
+    <div style="margin-top:4px;font-size:0.78rem;opacity:0.7">Prepared by {{PREPARED_BY}}</div>
+{{REFERENCES_BLOCK}}
+  </div>
+  {{LOGO_HTML}}
+</div>
+
+<div class="kb-hint">Use <strong>1-6</strong> keys or <strong>&larr; &rarr;</strong> arrows to switch tabs</div>
+
+<div class="tab-bar" id="tabBar">
+  <div class="tab active" data-tab="purpose" data-key="1">1. Purpose</div>
+  <div class="tab" data-tab="decisions" data-key="2">2. Decisions Needed</div>
+  <div class="tab" data-tab="readiness" data-key="3">3. Workstreams</div>
+  <div class="tab" data-tab="risks" data-key="4">4. Risks</div>
+  <div class="tab" data-tab="actions" data-key="5">5. Action Items</div>
+  <div class="tab" data-tab="parking" data-key="6">6. Parking Lot</div>
+</div>
+
+<div class="content">
+
+  <!-- TAB 1: Purpose -->
+  <div class="tab-panel active" id="tab-purpose">
+{{PURPOSE_TAB_CONTENT}}
+  </div>
+
+  <!-- TAB 2: Decisions Needed -->
+  <div class="tab-panel" id="tab-decisions">
+{{DECISIONS_TAB_CONTENT}}
+  </div>
+
+  <!-- TAB 3: Pre-Kickoff Readiness -->
+  <div class="tab-panel" id="tab-readiness">
+{{READINESS_TAB_CONTENT}}
+  </div>
+
+  <!-- TAB 4: Action Items -->
+  <div class="tab-panel" id="tab-actions">
+    <div class="card">
+      <h2>Action Items Tracker</h2>
+      <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:14px">Add action items as they come up during the call. Check the box when confirmed.</p>
+
+      <div id="action-items-list">
+{{ACTION_ITEMS_CONTENT}}
+      </div>
+
+      <div class="add-action-row">
+        <input type="text" name="action-text" placeholder="New action item..." />
+        <input type="text" name="action-owner" placeholder="Owner" />
+        <input type="text" name="action-due" placeholder="Due date" />
+        <button onclick="addAction()">+ Add</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: Risks -->
+  <div class="tab-panel" id="tab-risks">
+    <div class="card">
+      <h2>Risk Register</h2>
+      <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:14px">{{RISKS_INTRO}}</p>
+      <table class="readiness-table risk-register-table">
+        <thead>
+          <tr><th>Risk</th><th>Status</th><th>Mitigation</th><th>Owner</th><th style="white-space:nowrap">Target Date</th></tr>
+        </thead>
+        <tbody>
+{{RISKS_ROWS}}
+        </tbody>
+      </table>
+      <div class="notes-area" style="margin-top:18px">
+        <label>Risk Notes</label>
+        <textarea placeholder="Capture risk updates, new risks, or mitigation decisions here..." data-key="risks"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 6: Parking Lot -->
+  <div class="tab-panel" id="tab-parking">
+    <div class="card">
+      <h2>Parking Lot</h2>
+      <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:14px">Items raised during the call that need follow-up outside this meeting.</p>
+      <div class="notes-area">
+        <label>Parking Lot Items</label>
+        <textarea style="min-height:200px" placeholder="Capture items that come up but are out of scope for this call..." data-key="parking-lot"></textarea>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="export-bar">
+  <span style="font-size:0.8rem;color:var(--text-muted);">All notes auto-save to browser and are included in exports.</span>
+  <div style="display:flex;gap:10px;">
+  <button onclick="exportNotes()">Copy All Notes</button>
+  <button onclick="window.print()">Print / PDF</button>
+  </div>
+</div>
+
+<script>
+// Tab switching
+const tabs = document.querySelectorAll('.tab');
+const panels = document.querySelectorAll('.tab-panel');
+
+function switchTab(tabName) {
+  tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
+  panels.forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
+}
+
+tabs.forEach(tab => {
+  tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+});
+
+// Keyboard navigation
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  const tabOrder = ['purpose', 'decisions', 'readiness', 'risks', 'actions', 'parking'];
+  if (e.key >= '1' && e.key <= '6') {
+    switchTab(tabOrder[parseInt(e.key) - 1]);
+  }
+  if (e.key === 'ArrowRight') {
+    const current = tabOrder.findIndex(t => document.getElementById('tab-' + t).classList.contains('active'));
+    if (current < tabOrder.length - 1) switchTab(tabOrder[current + 1]);
+  }
+  if (e.key === 'ArrowLeft') {
+    const current = tabOrder.findIndex(t => document.getElementById('tab-' + t).classList.contains('active'));
+    if (current > 0) switchTab(tabOrder[current - 1]);
+  }
+});
+
+// Auto-save notes to localStorage
+const STORAGE_KEY = '{{STORAGE_KEY}}';
+
+function saveNotes() {
+  const notes = {};
+  document.querySelectorAll('textarea[data-key]').forEach(ta => {
+    notes[ta.dataset.key] = ta.value;
+  });
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+}
+
+function loadNotes() {
+  try {
+    const notes = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    Object.entries(notes).forEach(([key, val]) => {
+      const ta = document.querySelector(`textarea[data-key="${key}"]`);
+      if (ta) ta.value = val;
+    });
+  } catch(e) {}
+}
+
+document.querySelectorAll('textarea').forEach(ta => {
+  ta.addEventListener('input', saveNotes);
+});
+
+loadNotes();
+
+// Action items
+function addAction() {
+  const text = document.querySelector('input[name="action-text"]');
+  const owner = document.querySelector('input[name="action-owner"]');
+  const due = document.querySelector('input[name="action-due"]');
+  if (!text.value.trim()) return;
+
+  const div = document.createElement('div');
+  div.className = 'action-item';
+  div.innerHTML = `
+    <input type="checkbox" />
+    <span class="ai-text">${escapeHtml(text.value)}</span>
+    <span class="ai-owner">${escapeHtml(owner.value || 'TBD')}</span>
+    <span class="ai-due">${escapeHtml(due.value || 'TBD')}</span>
+  `;
+  document.getElementById('action-items-list').appendChild(div);
+  setupCheckbox(div.querySelector('input[type="checkbox"]'));
+  text.value = ''; owner.value = ''; due.value = '';
+  text.focus();
+  saveActions();
+}
+
+// Enter key to add action
+document.querySelector('input[name="action-text"]').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') addAction();
+});
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+function setupCheckbox(cb) {
+  cb.addEventListener('change', function() {
+    this.nextElementSibling.classList.toggle('done', this.checked);
+    saveActions();
+  });
+}
+
+document.querySelectorAll('.action-item input[type="checkbox"]').forEach(setupCheckbox);
+
+function saveActions() {
+  const items = [];
+  document.querySelectorAll('.action-item').forEach(ai => {
+    items.push({
+      done: ai.querySelector('input').checked,
+      text: ai.querySelector('.ai-text').textContent,
+      owner: ai.querySelector('.ai-owner').textContent,
+      due: ai.querySelector('.ai-due').textContent,
+    });
+  });
+  localStorage.setItem(STORAGE_KEY + '-actions', JSON.stringify(items));
+}
+
+// Export all notes
+function exportNotes() {
+  let output = '{{EXPORT_NOTES_TITLE}}\n' + '='.repeat(40) + '\n\n';
+
+  document.querySelectorAll('textarea[data-key]').forEach(ta => {
+    if (ta.value.trim()) {
+      output += `## ${ta.dataset.key}\n${ta.value.trim()}\n\n`;
+    }
+  });
+
+  output += '## Action Items\n';
+  document.querySelectorAll('.action-item').forEach(ai => {
+    const done = ai.querySelector('input').checked ? 'x' : ' ';
+    const text = ai.querySelector('.ai-text').textContent;
+    const owner = ai.querySelector('.ai-owner').textContent;
+    const due = ai.querySelector('.ai-due').textContent;
+    output += `- [${done}] ${text} (${owner}) - ${due}\n`;
+  });
+
+  navigator.clipboard.writeText(output).then(() => {
+    const btn = document.querySelector('.export-bar button');
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    btn.style.background = 'var(--green)';
+    btn.style.color = 'white';
+    setTimeout(() => { btn.textContent = orig; btn.style.background = ''; btn.style.color = ''; }, 2000);
+  });
+}
+
+</script>
+
+</body>
+</html>

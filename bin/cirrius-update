@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# cirrius-update — Deprovision v2 services (idempotent), pull latest, and reinstall the plugin
+# Usage: cirrius-update
+
+# ─── Colors ──────────────────────────────────────────────────────────────────
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m' # No Color
+
+info()  { echo -e "${GREEN}[+]${NC} $1"; }
+warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
+error() { echo -e "${RED}[x]${NC} $1"; }
+
+# ─── Resolve install directory ───────────────────────────────────────────────
+INSTALL_DIR="${CIRRIUS_INSTALL_DIR:-$HOME/.cirrius-ops-agent}"
+
+if [[ ! -d "$INSTALL_DIR" ]]; then
+  error "Install directory not found: $INSTALL_DIR"
+  error "Set CIRRIUS_INSTALL_DIR if you installed to a non-default location."
+  exit 1
+fi
+
+if [[ ! -d "$INSTALL_DIR/.git" ]]; then
+  error "$INSTALL_DIR exists but is not a git repository."
+  error "Re-clone: gh repo clone CirriusSolutions/cirrius-ops-agent $INSTALL_DIR"
+  exit 1
+fi
+
+cd "$INSTALL_DIR"
+
+# ─── Step 0: Deprovision v2 services (before git pull) ─────────────────────
+# Idempotent — silently skips when nothing to remove.
+
+_resolve_vault_path() {
+  # 1. CIRRIUS_VAULT_PATH env var
+  if [[ -n "${CIRRIUS_VAULT_PATH:-}" ]]; then
+    echo "${CIRRIUS_VAULT_PATH/#\~/$HOME}"
+    return
+  fi
+  # 2. cirrius-config.json in default vault location
+  local cfg="$HOME/CirriusVault/.claude/cirrius-config.json"
+  if [[ -f "$cfg" ]]; then
+    # Extract vault.path from JSON via python3 (stdlib jq-free)
+    local vp
+    vp=$(python3 -c "import json,sys;d=json.load(open('$cfg'));print(d.get('vault',{}).get('path',''))" 2>/dev/null || true)
+    if [[ -n "$vp" ]]; then
+      echo "${vp/#\~/$HOME}"
+      return
+    fi
+  fi
+  # 3. Default vault location
+  if [[ -d "$HOME/CirriusVault" ]]; then
+    echo "$HOME/CirriusVault"
+    return
+  fi
+  return 1
+}
+
+_archive_service_logs() {
+  local svc_name="$1" logs_dir="$2" vault="$3"
+  if [[ -d "$logs_dir" ]]; then
+    local archive_dir="$vault/70_Archive/${svc_name}-logs-$(date +%Y-%m-%d)"
+    mkdir -p "$archive_dir"
+    mv "$logs_dir"/* "$archive_dir/" 2>/dev/null || true
+    info "Archived $svc_name logs to $archive_dir"
+  fi
+}
+
+_deprovision_v2_services() {
+  local found=false
+
+  # ── macOS: launchctl ────────────────────────────────────────────────────
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    local uid
+    uid=$(id -u)
+    local sched_plist="$HOME/Library/LaunchAgents/com.cirrius.ops-agent-scheduler.plist"
+    local tg_plist="$HOME/Library/LaunchAgents/com.cirrius.ops-agent-telegram.plist"
+
+    if [[ -f "$sched_plist" ]] || [[ -f "$tg_plist" ]]; then
+      found=true
+      info "Detected v2 services — deprovisioning…"
+
+      # Scheduler
+      launchctl bootout "gui/$uid" "$sched_plist" 2>/dev/null || true
+      rm -f "$sched_plist"
+
+      # Telegram bridge
+      launchctl bootout "gui/$uid" "$tg_plist" 2>/dev/null || true
+      rm -f "$tg_plist"
+    fi
+  fi
+
+  # ── Log archival ────────────────────────────────────────────────────────
+  local sched_logs="$INSTALL_DIR/services/scheduler/logs"
+  local tg_logs="$INSTALL_DIR/services/telegram-bridge/logs"
+
+  if [[ -d "$sched_logs" ]] || [[ -d "$tg_logs" ]]; then
+    found=true
+    local vault
+    if vault=$(_resolve_vault_path); then
+      _archive_service_logs "scheduler" "$sched_logs" "$vault"
+      _archive_service_logs "telegram-bridge" "$tg_logs" "$vault"
+    else
+      warn "Vault path not resolved — service logs left in place."
+    fi
+  fi
+
+  # When $found is false, the function returns silently — no output by design.
+}
+
+_deprovision_v2_services
+
+# ─── Step 1: Pull latest ────────────────────────────────────────────────────
+info "Pulling latest from origin/main..."
+git pull origin main || {
+  error "git pull failed. Plugin was not updated — your install is unchanged."
+  error "Fix the issue above, then re-run cirrius-update."
+  exit 1
+}
+
+# ─── Step 2: Run installer ───────────────────────────────────────────────────
+info "Running install.sh..."
+bash "$INSTALL_DIR/install.sh" || {
+  error "Plugin reinstall failed. Your repo is up to date but the plugin was not updated."
+  error "Re-run: bash $INSTALL_DIR/install.sh"
+  exit 1
+}
+
+# ─── Done ────────────────────────────────────────────────────────────────────
+echo ""
+info "Update complete!"
+echo ""
+info "Next steps:"
+echo "  1. Restart Claude Code so the new plugin version loads"
+echo "  2. Run cirrius-doctor to verify everything is green"

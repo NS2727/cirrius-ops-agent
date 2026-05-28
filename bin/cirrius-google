@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""cirrius-google — Google Workspace account management for Cirrius Ops Agent.
+
+Usage:
+  cirrius-google connect --label <label>   # OAuth flow + register account
+  cirrius-google list                      # Print accounts (JSON)
+  cirrius-google remove <account-id>       # Deregister account + delete credentials
+"""
+from __future__ import annotations
+
+import argparse, json, os, sys, uuid
+from pathlib import Path
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+GWS_DIR      = Path.home() / ".cirrius-ops-agent" / "gws"
+ACCOUNTS_DIR = GWS_DIR / "accounts"
+ACCOUNTS_JSON = GWS_DIR / "accounts.json"
+
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+]
+
+def _load_accounts():
+    if not ACCOUNTS_JSON.exists():
+        return []
+    try:
+        return json.loads(ACCOUNTS_JSON.read_text()).get("accounts", [])
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"Error: could not read accounts file: {ACCOUNTS_JSON}", file=sys.stderr)
+        print(f"  {e}", file=sys.stderr)
+        print(f"  To reset: delete {ACCOUNTS_JSON} and re-run cirrius-google connect.", file=sys.stderr)
+        sys.exit(1)
+
+def _save_accounts(accounts):
+    GWS_DIR.mkdir(parents=True, exist_ok=True)
+    ACCOUNTS_JSON.write_text(json.dumps({"accounts": accounts}, indent=2))
+
+def cmd_connect(label):
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    import urllib.request, urllib.error
+
+    client_id     = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        print("Error: GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must be set.", file=sys.stderr)
+        print("  Copy .env.example → .env, fill in your values, then: source .env", file=sys.stderr)
+        sys.exit(1)
+
+    flow = InstalledAppFlow.from_client_config(
+        {"installed": {
+            "client_id":     client_id,
+            "client_secret": client_secret,
+            "auth_uri":  "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "redirect_uris": ["http://localhost"],
+        }},
+        scopes=SCOPES,
+    )
+    try:
+        creds = flow.run_local_server(port=0, prompt='consent')  # ephemeral port — no fixed-port contention; prompt='consent' ensures refresh_token is always returned
+    except Exception as e:
+        print(f"Error: OAuth flow failed — {e}", file=sys.stderr)
+        print("  Make sure you approved the browser prompt, then try again.", file=sys.stderr)
+        sys.exit(1)
+
+    # Fetch email from userinfo
+    req = urllib.request.Request(
+        "https://www.googleapis.com/oauth2/v2/userinfo",
+        headers={"Authorization": f"Bearer {creds.token}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read())
+        email = data.get("email")
+        if not email:
+            print("Error: Google did not return an email address.", file=sys.stderr)
+            print("  Ensure the 'openid' and 'userinfo.email' scopes were approved.", file=sys.stderr)
+            sys.exit(1)
+    except urllib.error.HTTPError as e:
+        print(f"Error: userinfo request failed ({e.code} {e.reason}).", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as e:
+        print(f"Error: network failure fetching userinfo — {e.reason}", file=sys.stderr)
+        sys.exit(1)
+
+    account_id  = str(uuid.uuid4())
+    creds_dir   = ACCOUNTS_DIR / account_id
+    creds_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    creds_file  = creds_dir / "credentials.json"
+
+    # Write Google ADC "authorized_user" format — directly consumable by gws
+    creds_file.write_text(json.dumps({
+        "type":          "authorized_user",
+        "client_id":     client_id,
+        "client_secret": client_secret,
+        "refresh_token": creds.refresh_token,
+    }, indent=2))
+    creds_file.chmod(0o600)
+
+    accounts = _load_accounts()
+    is_first  = len(accounts) == 0
+    accounts.append({
+        "id":               account_id,
+        "label":            label,
+        "email":            email,
+        "credentials_path": str(creds_file),
+        "when_to_use":      "",   # user can fill in after connect
+        "is_default":       is_first,
+    })
+    try:
+        _save_accounts(accounts)
+    except OSError as e:
+        import shutil
+        shutil.rmtree(creds_dir, ignore_errors=True)
+        print(f"Error: failed to save account registry — {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Connected: {email} (label: {label}, id: {account_id})")
+    if is_first:
+        print("Set as default account.")
+
+def cmd_list():
+    accounts = _load_accounts()
+    if not accounts:
+        print("No accounts connected.")
+        return
+    print(json.dumps({"accounts": accounts}, indent=2))
+
+def cmd_remove(account_id):
+    import shutil
+    accounts = _load_accounts()
+    match = next((a for a in accounts if a["id"] == account_id), None)
+    if not match:
+        print(f"Error: account {account_id!r} not found.", file=sys.stderr)
+        sys.exit(1)
+    creds_path = Path(match["credentials_path"])
+    if creds_path.parent.exists():
+        try:
+            shutil.rmtree(creds_path.parent)
+        except OSError as e:
+            print(f"Warning: could not delete credentials directory: {creds_path.parent}", file=sys.stderr)
+            print(f"  {e}", file=sys.stderr)
+            print("  You may need to delete it manually.", file=sys.stderr)
+    remaining = [a for a in accounts if a["id"] != account_id]
+    if match.get("is_default") and remaining:
+        remaining[0]["is_default"] = True
+    _save_accounts(remaining)
+    print(f"Removed: {match['email']} (label: {match['label']})")
+
+def main():
+    p = argparse.ArgumentParser(prog="cirrius-google")
+    sub = p.add_subparsers(dest="cmd")
+
+    c = sub.add_parser("connect", help="Run OAuth flow and register account")
+    c.add_argument("--label", required=True, help="Human label (e.g. Personal, Cirrius)")
+
+    sub.add_parser("list", help="Print registered accounts as JSON")
+
+    r = sub.add_parser("remove", help="Remove a registered account")
+    r.add_argument("account_id", help="UUID from cirrius-google list")
+
+    args = p.parse_args()
+    if args.cmd == "connect":   cmd_connect(args.label)
+    elif args.cmd == "list":    cmd_list()
+    elif args.cmd == "remove":  cmd_remove(args.account_id)
+    else:                       p.print_help(); sys.exit(1)
+
+if __name__ == "__main__":
+    main()

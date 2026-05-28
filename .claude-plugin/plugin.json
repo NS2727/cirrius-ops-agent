@@ -1,0 +1,11 @@
+{
+  "name": "cirrius",
+  "version": "3.1.0",
+  "description": "Cirrius Solutions Ops Agent — AI-powered consulting delivery assistant for Salesforce engagements",
+  "author": {
+    "name": "Cirrius Solutions"
+  },
+  "homepage": "https://cirriussolutions.com",
+  "repository": "https://github.com/CirriusSolutions/cirrius-ops-agent",
+  "license": "MIT"
+}

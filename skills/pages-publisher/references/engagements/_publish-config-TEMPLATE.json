@@ -1,0 +1,38 @@
+{
+  "display_name": "{{client_name}}",
+  "project_subtitle": "{{project_name}}",
+  "primary_color": "#1a365d",
+  "secondary_color": "#e2a612",
+  "logo_path": "",
+  "favicon_path": "",
+  "sections": [
+    {
+      "label": "Pre-Reads",
+      "pattern": "pre-read",
+      "strip_terms": [
+        "cirrius",
+        "pre",
+        "read"
+      ]
+    },
+    {
+      "label": "Meeting Insights",
+      "pattern": "meeting-insights",
+      "strip_terms": [
+        "cirrius",
+        "insights",
+        "insight"
+      ]
+    },
+    {
+      "label": "Weekly Status Reports",
+      "pattern": "weekly-status",
+      "strip_terms": [
+        "cirrius",
+        "weekly",
+        "status",
+        "report"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(*)",
+      "WebFetch(*)",
+      "mcp__claude_ai_ClickUp__*",
+      "mcp__clickup__*",
+      "mcp__mcp-registry__*",
+      "mcp__Claude_in_Chrome__*",
+      "Bash(git -C /path/to/cirrius-ops-agent log --oneline -5)",
+      "Bash(git -C /path/to/cirrius-ops-agent diff --stat)",
+      "Bash(git -C /path/to/cirrius-ops-agent diff)",
+      "Bash(git -C /path/to/cirrius-ops-agent status)",
+      "Bash(git -C /path/to/cirrius-ops-agent check-ignore:*)",
+      "mcp__pixellab__create_character",
+      "mcp__pixellab__get_character",
+      "mcp__pixellab__animate_character"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"additionalContext\": \"[Session Log Reminder] If this response involved completing a task, creating a file, making a decision, or observing friction/patterns/gaps, log it to .claude/memory/session-scratch.md now.\"}'"
+          }
+        ]
+      }
+    ]
+  }
+}

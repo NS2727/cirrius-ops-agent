@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Resolve symlinks so the .py file is found in its own source dir,
+# not in whatever PATH directory the symlink lives in.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$( cd -P "$( dirname "$SOURCE" )" && pwd )"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+DIR="$( cd -P "$( dirname "$SOURCE" )" && pwd )"
+exec python3 "$DIR/cirrius-doctor.py" "$@"

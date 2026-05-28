@@ -1,0 +1,29 @@
+{
+  "_setup": "Copy this file to cirrius-config.json, then fill in your values",
+  "user": {
+    "name": "YourFirstName",
+    "full_name": "Your Full Name",
+    "email": "you@cirriussolutions.com",
+    "cirrius_role": "Senior Consultant",
+    "cirrius_role_tag": "senior_consultant",
+    "slack_user_id": "YOUR_SLACK_USER_ID"
+  },
+  "agent": {
+    "name": "YourAgentName",
+    "name_lowercase": "youragentname"
+  },
+  "vault": {
+    "path": "/Users/you/YourVaultPath",
+    "para_naming": "spaces"
+  },
+  "paths": {
+    "inbox": "00 INBOX",
+    "command_center": "10 Command Center",
+    "projects": "20 Projects",
+    "areas": "30 Areas",
+    "resources": "40 Resources",
+    "log": "50 Log",
+    "templates": "60 Templates",
+    "archive": "70 Archive"
+  }
+}

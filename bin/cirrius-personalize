@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""cirrius-personalize — install-time config substitution tool.
+
+Reads a sources-of-truth chain (cirrius-config.json > .env > os.environ),
+substitutes ${PLACEHOLDER} tokens across config target types (plist, mcp_json,
+yaml, py, text), and provides --all, --check, --vault, and --reconfigure modes.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+# ── Constants ────────────────────────────────────────────────────────────────
+
+PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
+DEFAULT_ENV_FILE = Path.home() / ".cirrius-ops-agent" / ".env"
+DEFAULT_MANIFEST = Path(__file__).resolve().parent.parent.parent / "setup" / "personalize-manifest.yaml"
+
+BINARY_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip",
+    ".db", ".sqlite", ".pkl", ".pyc", ".pyo",
+}
+
+# ── Source loading ───────────────────────────────────────────────────────────
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        result[key.strip()] = value.strip().strip('"').strip("'")
+    return result
+
+
+def _parse_cirrius_config(path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        sys.stderr.write(f"error: could not read {path}: {exc}\n")
+        sys.exit(1)
+    result: dict[str, str] = {}
+    user = data.get("user", {})
+    agent = data.get("agent", {})
+    vault = data.get("vault", {})
+    if user.get("name"):
+        result["USER_NAME"] = user["name"]
+    if user.get("email"):
+        result["CIRRIUS_EMAIL"] = user["email"]
+    if user.get("cirrius_role"):
+        result["CIRRIUS_ROLE"] = user["cirrius_role"]
+    if agent.get("name"):
+        result["AGENT_NAME"] = agent["name"]
+    if vault.get("path"):
+        result["VAULT_PATH"] = str(Path(vault["path"]).expanduser())
+    # Pass-through: any string field in any section as ${SECTION_FIELD}
+    for section, section_val in data.items():
+        if section.startswith("_"):
+            continue
+        if isinstance(section_val, dict):
+            for field, val in section_val.items():
+                if isinstance(val, str):
+                    result[f"{section.upper()}_{field.upper()}"] = val
+        elif isinstance(section_val, str):
+            result[section.upper()] = section_val
+    return result
+
+
+def _find_config(explicit_path: str | None = None) -> Path | None:
+    if explicit_path:
+        return Path(explicit_path).expanduser()
+    if DEFAULT_ENV_FILE.exists():
+        env_vars = _parse_env_file(DEFAULT_ENV_FILE)
+        if "VAULT_PATH" in env_vars:
+            candidate = Path(env_vars["VAULT_PATH"]).expanduser() / ".claude" / "cirrius-config.json"
+            if candidate.exists():
+                return candidate
+    return Path.home() / "CirriusVault" / ".claude" / "cirrius-config.json"
+
+
+def load_sources(config_path: str | None = None, env_path: str | None = None) -> dict[str, str]:
+    """Build substitution map with priority: cirrius-config.json > .env > os.environ."""
+    subs: dict[str, str] = {}
+    subs.update(os.environ)
+    # macOS sets USER; Windows sets USERNAME. Normalize so ${USERNAME} resolves on both.
+    subs.setdefault("USERNAME", os.environ.get("USER") or os.environ.get("LOGNAME", ""))
+    env_file = Path(env_path).expanduser() if env_path else DEFAULT_ENV_FILE
+    if env_file.exists():
+        subs.update(_parse_env_file(env_file))
+    cfg = _find_config(config_path)
+    if cfg and cfg.exists():
+        subs.update(_parse_cirrius_config(cfg))
+    return subs
+
+# ── Substitution engine ─────────────────────────────────────────────────────
+
+def substitute_text(content: str, subs: dict[str, str]) -> str:
+    """Replace all ${KEY} tokens present in subs. Leave unresolved tokens unchanged."""
+    def replacer(m: re.Match) -> str:
+        return subs.get(m.group(1), m.group(0))
+    return PLACEHOLDER_RE.sub(replacer, content)
+
+
+def find_unresolved(content: str) -> list[str]:
+    """Return list of key names for unresolved ${KEY} tokens in content."""
+    return PLACEHOLDER_RE.findall(content)
+
+# ── Lexicon block ─────────────────────────────────────────────────────────────
+
+LEXICON_BEGIN = "<!-- BEGIN cirrius-personalize: lexicon"
+LEXICON_END = "<!-- END cirrius-personalize: lexicon -->"
+
+# Runtime lexicon exposed to the agent. Covers the 5 tokens used most frequently
+# in SKILL.md / command files. Extend if new plugin content uses [CIRRIUS_ROLE_TAG]
+# or [USER_SLACK_ID].
+_LEXICON_TEMPLATE = """\
+<!-- BEGIN cirrius-personalize: lexicon (DO NOT EDIT — regenerated by `cirrius-personalize --reconfigure`) -->
+## Personalization Lexicon
+
+When reading any plugin content (skills, commands, agents) that contains the
+following placeholders, substitute mentally during interpretation:
+
+| Placeholder | Substitute with |
+|---|---|
+| `[AGENT_NAME]` | __AGENT_NAME__ |
+| `[USER_NAME]` | __USER_NAME__ |
+| `[CIRRIUS_ROLE]` | __CIRRIUS_ROLE__ |
+| `[CIRRIUS_EMAIL]` | __CIRRIUS_EMAIL__ |
+| `[VAULT_PATH]` | __VAULT_PATH__ |
+| `[PATHS.INBOX]` | __PATHS_INBOX__ |
+| `[PATHS.COMMAND_CENTER]` | __PATHS_COMMAND_CENTER__ |
+| `[PATHS.PROJECTS]` | __PATHS_PROJECTS__ |
+| `[PATHS.AREAS]` | __PATHS_AREAS__ |
+| `[PATHS.RESOURCES]` | __PATHS_RESOURCES__ |
+| `[PATHS.LOG]` | __PATHS_LOG__ |
+| `[PATHS.TEMPLATES]` | __PATHS_TEMPLATES__ |
+| `[PATHS.ARCHIVE]` | __PATHS_ARCHIVE__ |
+
+The plugin is packaged and versioned — its files cannot be personalized at install time.
+This lexicon is the runtime substitution layer. Apply it whenever you read SKILL.md,
+command files, or agent definitions from the plugin cache (`~/.claude/plugins/cache/cirrius-ops-agent/...`).
+<!-- END cirrius-personalize: lexicon -->"""
+
+_LEXICON_KEYS = (
+    "AGENT_NAME", "USER_NAME", "CIRRIUS_ROLE", "CIRRIUS_EMAIL", "VAULT_PATH",
+    "PATHS_INBOX", "PATHS_COMMAND_CENTER", "PATHS_PROJECTS", "PATHS_AREAS",
+    "PATHS_RESOURCES", "PATHS_LOG", "PATHS_TEMPLATES", "PATHS_ARCHIVE",
+)
+
+
+def generate_lexicon_block(subs: dict[str, str]) -> str:
+    """Return the complete managed lexicon block with real values from subs."""
+    block = _LEXICON_TEMPLATE
+    for key in _LEXICON_KEYS:
+        value = subs.get(key, f"[{key}]")
+        block = block.replace(f"__{key}__", value)
+    return block
+
+
+def inject_lexicon_block(content: str, subs: dict[str, str]) -> str:
+    """Replace the managed lexicon region in content with freshly generated block.
+
+    Preserves all text outside the BEGIN/END markers unchanged.
+    Returns content unmodified if no markers are found.
+    """
+    begin_idx = content.find(LEXICON_BEGIN)
+    if begin_idx == -1:
+        return content
+    end_idx = content.find(LEXICON_END, begin_idx)
+    if end_idx == -1:
+        return content  # malformed markers — leave unchanged
+    end_idx += len(LEXICON_END)
+    return content[:begin_idx] + generate_lexicon_block(subs) + content[end_idx:]
+
+# ── Target handlers ──────────────────────────────────────────────────────────
+
+def substitute_file(src: Path, dst: Path, subs: dict[str, str]) -> None:
+    """Generic text substitution (plist, yaml, py, plain text)."""
+    try:
+        content = src.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.stderr.write(f"error: could not read {src}: {exc}\n")
+        sys.exit(1)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dst.write_text(substitute_text(content, subs), encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"error: could not write {dst}: {exc}\n")
+        sys.exit(1)
+
+
+def substitute_mcp_json(src: Path, dst: Path, subs: dict[str, str]) -> None:
+    """JSON substitution: text sub + json.loads/dumps(indent=2) for canonical formatting."""
+    try:
+        raw = src.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.stderr.write(f"error: could not read {src}: {exc}\n")
+        sys.exit(1)
+    substituted = substitute_text(raw, subs)
+    try:
+        data = json.loads(substituted)
+    except json.JSONDecodeError as exc:
+        sys.stderr.write(f"error: {dst} is not valid JSON after substitution: {exc}\n")
+        sys.exit(1)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dst.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"error: could not write {dst}: {exc}\n")
+        sys.exit(1)
+
+
+_HANDLERS = {
+    "plist": substitute_file,
+    "yaml": substitute_file,
+    "py": substitute_file,
+    "text": substitute_file,
+    "mcp_json": substitute_mcp_json,
+}
+
+# ── Manifest reader ──────────────────────────────────────────────────────────
+
+def read_manifest(manifest_path: Path) -> dict:
+    try:
+        import yaml
+    except ImportError:
+        sys.stderr.write("error: pyyaml required — run: pip3 install pyyaml\n")
+        sys.exit(1)
+    try:
+        text = manifest_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"error: could not read manifest {manifest_path}: {exc}\n")
+        sys.exit(1)
+    try:
+        return yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        sys.stderr.write(f"error: could not parse manifest {manifest_path}: {exc}\n")
+        sys.exit(1)
+
+# ── Vault walker ─────────────────────────────────────────────────────────────
+
+def walk_vault(vault_path: Path, subs: dict[str, str], restamp: bool = False) -> int:
+    """Substitute placeholders in all text files under vault_path.
+
+    Returns count of files modified.
+    Backs up modified files with .bak suffix before writing.
+
+    When restamp=True, skips files that contain neither unresolved ${NAME}
+    placeholders nor a managed lexicon block — use this to re-run substitution
+    on a vault that was only partially stamped, or to regenerate the lexicon
+    in CLAUDE.md without touching unrelated files.
+    """
+    modified = 0
+    for fpath in vault_path.rglob("*"):
+        if not fpath.is_file():
+            continue
+        if fpath.suffix.lower() in BINARY_SUFFIXES:
+            continue
+        if fpath.suffix.lower() == ".bak":
+            continue
+        try:
+            content = fpath.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue  # binary or non-UTF-8 file — expected, skip silently
+        except OSError as exc:
+            sys.stderr.write(f"warning: skipping {fpath}: {exc}\n")
+            continue
+        has_placeholder = bool(find_unresolved(content))
+        has_lexicon = LEXICON_BEGIN in content
+        if restamp and not has_placeholder and not has_lexicon:
+            continue
+        new_content = inject_lexicon_block(content, subs)
+        if has_lexicon and LEXICON_END not in content:
+            sys.stderr.write(f"warning: malformed lexicon markers in {fpath} — missing END marker, skipping injection\n")
+        new_content = substitute_text(new_content, subs)
+        if new_content != content:
+            bak = fpath.with_suffix(fpath.suffix + ".bak")
+            try:
+                if not bak.exists():
+                    bak.write_text(content, encoding="utf-8")
+                fpath.write_text(new_content, encoding="utf-8")
+            except OSError as exc:
+                sys.stderr.write(f"warning: could not write {fpath}: {exc}\n")
+                continue
+            modified += 1
+    return modified
+
+# ── CLI commands ─────────────────────────────────────────────────────────────
+
+def cmd_single(template: str, output: str, subs: dict[str, str], target_type: str = "text") -> None:
+    src = Path(template).expanduser()
+    dst = Path(output).expanduser()
+    if not src.exists():
+        sys.stderr.write(f"error: template not found: {src}\n")
+        sys.exit(1)
+    handler = _HANDLERS.get(target_type, substitute_file)
+    handler(src, dst, subs)
+    print(f"wrote {dst}")
+
+
+def cmd_all(subs: dict[str, str], manifest_path: Path) -> None:
+    manifest = read_manifest(manifest_path)
+    # Manifest lives at <repo_root>/setup/; sources are relative to <repo_root>
+    manifest_dir = manifest_path.parent.parent
+    for target in manifest.get("targets", []):
+        src = (manifest_dir / target["source"]).resolve()
+        dst = Path(target["output"]).expanduser()
+        ttype = target.get("type", "text")
+        if not src.exists():
+            sys.stderr.write(f"warning: source not found, skipping: {src}\n")
+            continue
+        handler = _HANDLERS.get(ttype, substitute_file)
+        handler(src, dst, subs)
+        print(f"wrote {dst}")
+
+
+def cmd_check(manifest_path: Path) -> int:
+    """Check live output files for unresolved ${NAME} placeholders. Return exit code."""
+    manifest = read_manifest(manifest_path)
+    found_any = False
+    for target in manifest.get("targets", []):
+        dst = Path(target["output"]).expanduser()
+        if not dst.exists():
+            continue
+        try:
+            content = dst.read_text(encoding="utf-8")
+        except OSError as exc:
+            sys.stderr.write(f"warning: could not read {dst}: {exc}\n")
+            found_any = True
+            continue
+        unresolved = find_unresolved(content)
+        if unresolved:
+            sys.stderr.write(f"unresolved in {dst}: {unresolved}\n")
+            found_any = True
+    return int(found_any)
+
+
+def _remove_example_stubs(vault_claude: Path) -> None:
+    """Remove .example stubs from vault/.claude/ when their real counterparts exist."""
+    candidates = [
+        ("cirrius-config.json.example", "cirrius-config.json"),
+        ("settings.local.json.example", "settings.local.json"),
+    ]
+    for example_name, real_name in candidates:
+        example = vault_claude / example_name
+        real = vault_claude / real_name
+        if example.exists() and real.exists():
+            try:
+                example.unlink()
+                print(f"removed {example}")
+            except OSError as exc:
+                sys.stderr.write(f"warning: could not remove {example}: {exc}\n")
+
+
+def cmd_vault(subs: dict[str, str], restamp: bool = False) -> None:
+    vault_path_str = subs.get("VAULT_PATH", "")
+    if not vault_path_str:
+        sys.stderr.write("error: VAULT_PATH not found in sources — run cirrius-vault-init first\n")
+        sys.exit(1)
+    vault_path = Path(vault_path_str).expanduser()
+    if not vault_path.exists():
+        sys.stderr.write(f"error: vault not found at {vault_path}\n")
+        sys.exit(1)
+    for key in ("AGENT_NAME", "USER_NAME"):
+        if key not in subs:
+            sys.stderr.write(f"warning: {key} not found in sources — lexicon will show placeholder fallback\n")
+    n = walk_vault(vault_path, subs, restamp=restamp)
+    print(f"stamped {n} file(s) in {vault_path}")
+    _remove_example_stubs(vault_path / ".claude")
+
+# ── Argparse + main ──────────────────────────────────────────────────────────
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cirrius-personalize",
+        description="Install-time config substitution from cirrius-config.json / .env / env.",
+    )
+    p.add_argument("--config", metavar="PATH", help="Path to cirrius-config.json")
+    p.add_argument("--env", metavar="PATH", help="Path to .env file")
+    p.add_argument("--manifest", metavar="PATH", help="Path to personalize-manifest.yaml")
+
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="Personalize all targets in manifest")
+    mode.add_argument("--check", action="store_true", help="Report unresolved placeholders (exit 1 if found)")
+    mode.add_argument("--vault", action="store_true", help="Walk vault directory and substitute")
+    mode.add_argument("--reconfigure", action="store_true", help="Alias for --all + --vault")
+
+    p.add_argument("--restamp", action="store_true",
+                   help="With --vault: only process files that still have unresolved placeholders "
+                        "or a managed lexicon block (skips already-clean, non-lexicon files)")
+    p.add_argument("template", nargs="?", help="Template file (single-file mode)")
+    p.add_argument("output", nargs="?", help="Output file (single-file mode)")
+    p.add_argument("--type", metavar="TYPE", default="text",
+                   choices=list(_HANDLERS.keys()), help="Target type for single-file mode")
+    return p
+
+
+def main() -> None:
+    p = _build_parser()
+    args = p.parse_args()
+    subs = load_sources(config_path=args.config, env_path=args.env)
+    manifest = Path(args.manifest).expanduser() if args.manifest else DEFAULT_MANIFEST
+
+    if args.check:
+        sys.exit(cmd_check(manifest))
+    elif args.all:
+        cmd_all(subs, manifest)
+    elif args.vault:
+        cmd_vault(subs, restamp=args.restamp)
+    elif args.reconfigure:
+        cmd_all(subs, manifest)
+        cmd_vault(subs, restamp=args.restamp)
+    elif args.template and args.output:
+        cmd_single(args.template, args.output, subs, target_type=args.type)
+    else:
+        p.print_help()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

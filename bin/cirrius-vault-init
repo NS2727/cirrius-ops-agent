@@ -1,0 +1,384 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# cirrius-vault-init — Create or update an Obsidian vault with Cirrius structure
+# Usage: cirrius-vault-init [--update] [<vault-path>]
+
+# ─── Resolve plugin root ────────────────────────────────────────────────────
+# POSIX-compatible symlink resolution (macOS lacks readlink -f)
+resolve_path() {
+  local target="$1"
+  while [ -L "$target" ]; do
+    local dir
+    dir="$(cd "$(dirname "$target")" && pwd)"
+    target="$(readlink "$target")"
+    [[ "$target" != /* ]] && target="$dir/$target"
+  done
+  echo "$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+}
+SCRIPT_DIR="$(dirname "$(resolve_path "$0")")"
+PLUGIN_ROOT="$(dirname "$SCRIPT_DIR")"
+TEMPLATE_DIR="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_ROOT}/vault-template"
+
+# ─── Defaults ────────────────────────────────────────────────────────────────
+DEFAULT_VAULT_PATH="$HOME/CirriusVault"
+SCHEMA_VERSION="2.0.0"
+UPDATE_MODE=false
+
+# ─── Parse arguments ─────────────────────────────────────────────────────────
+VAULT_PATH=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --update) UPDATE_MODE=true; shift ;;
+    --help|-h)
+      echo "Usage: cirrius-vault-init [--update] [<vault-path>]"
+      echo ""
+      echo "Create or update an Obsidian vault with Cirrius structure."
+      echo ""
+      echo "Options:"
+      echo "  --update      Update an existing Cirrius vault (merge new templates)"
+      echo "  <vault-path>  Path to vault (default: ~/CirriusVault)"
+      echo ""
+      echo "Scenarios:"
+      echo "  First install:  Creates vault, seeds templates, prompts for config"
+      echo "  Update:         Merges new templates without overwriting user edits"
+      echo "  Personal vault: Warns about conflicts, offers default path"
+      exit 0
+      ;;
+    -*) echo "Unknown option: $1"; exit 1 ;;
+    *) VAULT_PATH="$1"; shift ;;
+  esac
+done
+
+VAULT_PATH="${VAULT_PATH:-$DEFAULT_VAULT_PATH}"
+# Remove trailing slash
+VAULT_PATH="${VAULT_PATH%/}"
+
+# ─── Verify template source ──────────────────────────────────────────────────
+if [[ ! -d "$TEMPLATE_DIR" ]]; then
+  echo "ERROR: Vault template not found at $TEMPLATE_DIR"
+  echo "Ensure the plugin is installed correctly."
+  exit 1
+fi
+
+# ─── Folder name translation ─────────────────────────────────────────────────
+# Template uses underscores (10_Command_Center), vault uses spaces (10_Command Center)
+translate_name() {
+  echo "$1" | sed 's/_/ /g; s/  / /g'
+}
+
+# ─── Copy template file (with folder name translation) ────────────────────────
+copy_template_file() {
+  local src="$1"
+  local rel_path="${src#$TEMPLATE_DIR/}"
+
+  # Translate directory names (underscores → spaces) but keep filenames as-is
+  local dir_part
+  dir_part="$(dirname "$rel_path")"
+  local file_part
+  file_part="$(basename "$rel_path")"
+
+  # Translate each path component
+  local translated_dir=""
+  IFS='/' read -ra parts <<< "$dir_part"
+  for part in "${parts[@]}"; do
+    if [[ "$part" == "." ]]; then
+      continue
+    fi
+    translated_dir="$translated_dir/$(translate_name "$part")"
+  done
+  translated_dir="${translated_dir#/}"
+
+  local dest
+  if [[ -z "$translated_dir" ]]; then
+    dest="$VAULT_PATH/$file_part"
+  else
+    dest="$VAULT_PATH/$translated_dir/$file_part"
+  fi
+
+  local dest_dir
+  dest_dir="$(dirname "$dest")"
+  mkdir -p "$dest_dir"
+
+  if [[ "$UPDATE_MODE" == true && -f "$dest" ]]; then
+    # In update mode, skip files that differ from the template (user-modified or updated template)
+    local src_checksum dest_checksum
+    if ! src_checksum="$(shasum -a 256 "$src" | cut -d' ' -f1)" || \
+       ! dest_checksum="$(shasum -a 256 "$dest" | cut -d' ' -f1)" || \
+       [[ -z "$src_checksum" || -z "$dest_checksum" ]]; then
+      echo "  SKIP (checksum error): $rel_path"
+      return
+    fi
+    if [[ "$src_checksum" != "$dest_checksum" ]]; then
+      echo "  SKIP (user-modified): $rel_path"
+      return
+    fi
+  fi
+
+  cp "$src" "$dest"
+  local action="CREATE"
+  [[ "$UPDATE_MODE" == true ]] && action="UPDATE"
+  echo "  $action: $rel_path"
+}
+
+# ─── Copy all template files into vault ─────────────────────────────────────
+copy_all_templates() {
+  while IFS= read -r -d '' file; do
+    copy_template_file "$file"
+  done < <(find "$TEMPLATE_DIR" -type f -not -name ".gitkeep" -print0)
+}
+
+# ─── Read a top-level.field from cirrius-config.json ─────────────────────────
+read_config_field() {
+  local config_path="$1" section="$2" field="$3"
+  python3 -c "
+import json, sys
+try:
+    d = json.loads(open(sys.argv[1]).read())
+    print(d.get(sys.argv[2], {}).get(sys.argv[3], ''))
+except Exception as e:
+    sys.stderr.write(f'WARNING: could not parse cirrius-config.json: {e}\n')
+    print('')
+" "$config_path" "$section" "$field"
+}
+
+# ─── Rename a vault item (file or directory) if it exists ────────────────────
+rename_if_exists() {
+  local old="$1" new="$2"
+  if [[ -e "$old" ]]; then
+    if [[ -e "$new" ]]; then
+      echo "  WARN: rename skipped — destination already exists: ${new#$VAULT_PATH/}"
+      return
+    fi
+    mv "$old" "$new"
+    echo "Renamed: ${new#$VAULT_PATH/}"
+  fi
+}
+
+# ─── Scenario Detection ──────────────────────────────────────────────────────
+
+# Scenario B: Existing Cirrius vault (has schema version marker)
+if [[ -f "$VAULT_PATH/.claude/cirrius-schema-version.txt" ]]; then
+  if [[ "$UPDATE_MODE" != true ]]; then
+    echo "Existing Cirrius vault detected at $VAULT_PATH"
+    echo "Use --update to merge new templates without overwriting your edits."
+    echo ""
+    echo "  cirrius-vault-init --update $VAULT_PATH"
+    exit 0
+  fi
+
+  echo "═══ Updating Cirrius vault at $VAULT_PATH ═══"
+  echo ""
+
+  # Merge template files, skipping user-modified ones
+  copy_all_templates
+
+  # Stamp newly copied template files with personalized values
+  config_file="$VAULT_PATH/.claude/cirrius-config.json"
+  if [[ -f "$config_file" ]]; then
+    if command -v cirrius-personalize &>/dev/null; then
+      cirrius-personalize --vault --config "$config_file"
+    else
+      echo "WARNING: cirrius-personalize not found — new template files contain unsubstituted placeholders." >&2
+      echo "  Run: cirrius-personalize --vault --config $config_file" >&2
+    fi
+
+    # Rename any newly copied template-named files to match the user's agent/user name
+    update_agent_name="$(read_config_field "$config_file" "agent" "name")"
+    update_user_name="$(read_config_field "$config_file" "user" "name")"
+
+    if [[ -n "$update_agent_name" ]]; then
+      rename_if_exists "$VAULT_PATH/00 INBOX/Agent Task Outputs"                "$VAULT_PATH/00 INBOX/$update_agent_name Task Outputs"
+      rename_if_exists "$VAULT_PATH/70 Archive/Archived Agent Task Outputs"     "$VAULT_PATH/70 Archive/Archived $update_agent_name Task Outputs"
+      rename_if_exists "$VAULT_PATH/40 Resources/Agent docs"                    "$VAULT_PATH/40 Resources/$update_agent_name docs"
+    fi
+    if [[ -n "$update_user_name" ]]; then
+      rename_if_exists "$VAULT_PATH/70 Archive/User_Inbox_Tasks_-_Completed.md" "$VAULT_PATH/70 Archive/$update_user_name Inbox Tasks - Completed.md"
+    fi
+  else
+    echo "WARNING: cirrius-config.json not found — skipping personalization of new template files." >&2
+    echo "  Run: cirrius-personalize --vault after placing your config." >&2
+  fi
+
+  # ─── Migrate 50 Log/ structure (v2.x → v2.1+) ────────────────────────────────
+  echo "Migrating 50 Log/ structure..."
+
+  # Print recovery instructions if migration is interrupted mid-run
+  trap 'echo "  ERROR: Migration interrupted. Re-run: cirrius-vault-init --update $VAULT_PATH"' ERR
+
+  # Create new subfolders if missing
+  mkdir -p "$VAULT_PATH/50 Log/Daily Notes" "$VAULT_PATH/50 Log/Session Scratch"
+
+  # Move existing loose daily notes from 50 Log/ root into Daily Notes/
+  moved_count=0
+  while IFS= read -r -d '' note; do
+    filename="$(basename "$note")"
+    dest="$VAULT_PATH/50 Log/Daily Notes/$filename"
+    if [[ ! -e "$dest" ]]; then
+      mv "$note" "$dest"
+      echo "  Moved: $filename → Daily Notes/"
+      moved_count=$((moved_count + 1))
+    fi
+  done < <(find "$VAULT_PATH/50 Log" -maxdepth 1 -name "????-??-?? - Daily Note.md" -print0)
+  [[ $moved_count -gt 0 ]] && echo "  Moved $moved_count daily note(s) to Daily Notes/"
+
+  # Migrate .claude/memory/session-scratch.md → 50 Log/Session Scratch/session-scratch.md
+  old_scratch="$VAULT_PATH/.claude/memory/session-scratch.md"
+  new_scratch="$VAULT_PATH/50 Log/Session Scratch/session-scratch.md"
+  if [[ -f "$old_scratch" ]]; then
+    if [[ -f "$new_scratch" ]]; then
+      # Target exists — append old content (skip blank/template-only files)
+      old_size=$(wc -c < "$old_scratch")
+      if [[ $old_size -gt 200 ]]; then
+        echo "" >> "$new_scratch"
+        cat "$old_scratch" >> "$new_scratch"
+        echo "  Appended existing session-scratch content to new location"
+      fi
+      rm "$old_scratch"
+      echo "  Removed old session-scratch from .claude/memory/"
+    else
+      mv "$old_scratch" "$new_scratch"
+      echo "  Moved: .claude/memory/session-scratch.md → 50 Log/Session Scratch/session-scratch.md"
+    fi
+  fi
+
+  trap - ERR
+
+  # Update schema version
+  echo "$SCHEMA_VERSION" > "$VAULT_PATH/.claude/cirrius-schema-version.txt"
+  echo ""
+  echo "Schema version updated to $SCHEMA_VERSION"
+  echo "Done."
+  exit 0
+fi
+
+# Scenario C: Personal Obsidian vault (has .obsidian/ but no Cirrius markers)
+if [[ -d "$VAULT_PATH/.obsidian" && ! -f "$VAULT_PATH/.claude/cirrius-schema-version.txt" ]]; then
+  echo "╔══════════════════════════════════════════════════════════════╗"
+  echo "║  WARNING: Existing Obsidian vault detected at:              ║"
+  echo "║  $VAULT_PATH"
+  echo "║                                                              ║"
+  echo "║  Installing Cirrius structure into a personal vault may      ║"
+  echo "║  cause conflicts with your existing folder structure.        ║"
+  echo "║                                                              ║"
+  echo "║  Recommended: Use a separate vault at $DEFAULT_VAULT_PATH    ║"
+  echo "╚══════════════════════════════════════════════════════════════╝"
+  echo ""
+  read -rp "Continue with $VAULT_PATH? (type 'yes' to confirm): " confirm
+  if [[ "$confirm" != "yes" ]]; then
+    echo "Cancelled. To use the default path, run:"
+    echo "  cirrius-vault-init $DEFAULT_VAULT_PATH"
+    exit 2
+  fi
+fi
+
+# ─── Scenario A: Fresh Install ───────────────────────────────────────────────
+echo "═══ Creating Cirrius vault at $VAULT_PATH ═══"
+echo ""
+
+# Create vault directory and dirs that have no real template files
+# (.gitkeep-only dirs are excluded from copy_all_templates)
+echo "Creating vault structure..."
+echo ""
+mkdir -p "$VAULT_PATH"
+mkdir -p "$VAULT_PATH/.claude/memory"
+mkdir -p "$VAULT_PATH/20 Projects"
+mkdir -p "$VAULT_PATH/40 Resources/People"
+mkdir -p "$VAULT_PATH/50 Log/Daily Notes"
+mkdir -p "$VAULT_PATH/50 Log/Session Scratch"
+
+# Copy template files
+echo "Seeding template files..."
+copy_all_templates
+echo ""
+
+# ─── Personalization Prompts ──────────────────────────────────────────────────
+echo "═══ Personalization ═══"
+echo ""
+
+user_name=""
+while true; do
+  read -rp "Your first name (required): " user_name \
+    || { echo "Error: input stream closed; first name is required." >&2; exit 1; }
+  user_name="${user_name#"${user_name%%[![:space:]]*}"}"  # trim leading whitespace
+  user_name="${user_name%"${user_name##*[![:space:]]}"}"  # trim trailing whitespace
+  if [[ -n "$user_name" ]]; then
+    break
+  fi
+  echo "  First name is required."
+done
+read -rp "Your full name: " user_full_name
+read -rp "Your email (e.g., you@cirriussolutions.com): " user_email
+while true; do
+  read -rp "Your agent's name (required): " agent_name \
+    || { echo "Error: input stream closed; agent name is required." >&2; exit 1; }
+  agent_name="${agent_name#"${agent_name%%[![:space:]]*}"}"  # trim leading whitespace
+  agent_name="${agent_name%"${agent_name##*[![:space:]]}"}"  # trim trailing whitespace
+  if [[ -n "$agent_name" ]]; then
+    break
+  fi
+  echo "  Agent name is required — pick something memorable; you'll work with it daily."
+done
+agent_name_lower="$(echo "$agent_name" | tr '[:upper:]' '[:lower:]')"
+read -rp "Your Cirrius role (e.g., Senior Consultant): " user_role
+read -rp "Your role tag (e.g., senior_consultant): " user_role_tag
+read -rp "Your Slack user ID (e.g., U01ABC123, or press Enter to skip): " user_slack_id
+user_slack_id="${user_slack_id:-YOUR_SLACK_USER_ID}"
+
+# Write cirrius-config.json (use python3 for safe JSON escaping)
+python3 -c "
+import json, sys
+config = {
+    'user': {
+        'name': sys.argv[1],
+        'full_name': sys.argv[2],
+        'email': sys.argv[3],
+        'cirrius_role': sys.argv[4],
+        'cirrius_role_tag': sys.argv[5],
+        'slack_user_id': sys.argv[6]
+    },
+    'agent': {
+        'name': sys.argv[7],
+        'name_lowercase': sys.argv[8]
+    },
+    'vault': {
+        'path': sys.argv[9]
+    }
+}
+with open(sys.argv[10], 'w') as f:
+    json.dump(config, f, indent=2)
+    f.write('\n')
+" "$user_name" "$user_full_name" "$user_email" "$user_role" "$user_role_tag" \
+  "$user_slack_id" "$agent_name" "$agent_name_lower" "$VAULT_PATH" \
+  "$VAULT_PATH/.claude/cirrius-config.json"
+echo ""
+echo "Created .claude/cirrius-config.json"
+
+# Stamp placeholder values into vault content and inject personalization lexicon
+if command -v cirrius-personalize &>/dev/null; then
+    cirrius-personalize --vault --config "$VAULT_PATH/.claude/cirrius-config.json"
+else
+    echo "WARNING: cirrius-personalize not found — run it manually: cirrius-personalize --vault" >&2
+fi
+
+# Write schema version
+echo "$SCHEMA_VERSION" > "$VAULT_PATH/.claude/cirrius-schema-version.txt"
+
+# Rename Task I/O folders and archive stub with agent/user names
+rename_if_exists "$VAULT_PATH/00 INBOX/Agent Task Outputs"            "$VAULT_PATH/00 INBOX/$agent_name Task Outputs"
+rename_if_exists "$VAULT_PATH/70 Archive/Archived Agent Task Outputs" "$VAULT_PATH/70 Archive/Archived $agent_name Task Outputs"
+rename_if_exists "$VAULT_PATH/70 Archive/User_Inbox_Tasks_-_Completed.md" "$VAULT_PATH/70 Archive/$user_name Inbox Tasks - Completed.md"
+rename_if_exists "$VAULT_PATH/40 Resources/Agent docs"  "$VAULT_PATH/40 Resources/$agent_name docs"
+
+echo ""
+echo "═══ Vault Ready ═══"
+echo ""
+echo "  Path:  $VAULT_PATH"
+echo "  Agent: $agent_name"
+echo "  User:  $user_name ($user_role)"
+echo ""
+echo "Next steps:"
+echo "  1. Open Obsidian and add $VAULT_PATH as a vault"
+echo "  2. Open Claude Code and say 'walk me through setup'"
+echo ""
+exit 0
