@@ -68,6 +68,26 @@ def load_logo_b64(logo_path: str) -> Optional[str]:
     return f"data:{mime};base64,{data}"
 
 
+# ── Escaping helpers ─────────────────────────────────────────────────────────
+
+def js_escape(s: str) -> str:
+    """Escape a value for safe insertion into a single-quoted JS string literal.
+
+    The template injects a few token values into JS string contexts (STORAGE_KEY,
+    EXPORT_NOTES_TITLE). An unescaped apostrophe in a value like "Bob's" or
+    "Lowe's" would terminate the literal and throw a SyntaxError, killing all
+    page JS (no tabs, only the first renders). Backslash must be escaped first so
+    the escapes added below are not themselves doubled. HTML-context tokens do
+    NOT use this — apostrophes are valid in HTML text.
+    """
+    return (
+        s.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
+
+
 # ── Render helpers ──────────────────────────────────────────────────────────
 
 def render_references(refs: list) -> str:
@@ -504,9 +524,12 @@ def build(content_path: str, output_path: str, template_path: str) -> None:
         "{{TIME_DISPLAY}}": meta["time_display"],
         "{{PLATFORM}}": meta["platform"],
         "{{PREPARED_BY}}": meta["prepared_by"],
-        "{{STORAGE_KEY}}": meta["storage_key"],
+        # STORAGE_KEY and EXPORT_NOTES_TITLE land inside single-quoted JS string
+        # literals in the template — JS-escape so an apostrophe (e.g. "Bob's")
+        # cannot terminate the string and break all page JS.
+        "{{STORAGE_KEY}}": js_escape(meta["storage_key"]),
         "{{EXPORT_FILENAME}}": meta["export_filename"],
-        "{{EXPORT_NOTES_TITLE}}": meta["export_notes_title"],
+        "{{EXPORT_NOTES_TITLE}}": js_escape(meta["export_notes_title"]),
         "{{RISKS_INTRO}}": content["risks"]["intro"],
         "{{CLIENT_NAME}}": client_name,
         "{{PRIMARY_COLOR}}": primary_color,
